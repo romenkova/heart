@@ -288,6 +288,33 @@ The false alarms look like patient shift: some DS2 patients' normal beats (patie
 - The baseline is rerun on purpose. It should reproduce stage 4's "F weight × 1" exactly, which checks that the 2-channel code change didn't alter the old model.
 - **Rule, fixed before running:** the best CV macro F1 among configs with CV S sensitivity ≥ 0.15. If a template config wins, it gets one DS2 run, reported next to the official result, not instead of it. Se N, the false-alarm side, is reported for every config.
 
+### Stage 5 results
+
+CV on DS1, CNN+RR, mean over 3 seeds. The baseline reproduced stage 4's "F weight × 1" seed for seed (0.393 / 0.379 / 0.376), so the 2-channel code change didn't alter the old model.
+
+| Input | CV macro F1 | Se N | Se S | Se V | Se F |
+|---|---|---|---|---|---|
+| beat (baseline) | 0.383 ± 0.009 | 0.761 | 0.192 | 0.835 | 0.216 |
+| beat + difference | 0.521 ± 0.022 | 0.898 | 0.442 | 0.883 | 0.196 |
+| **difference only** | **0.549 ± 0.014** | 0.910 | 0.563 | 0.853 | 0.414 |
+
+The rule picks **difference only**. It was then trained on all of DS1 and run once on DS2 (`python -m ecg.followup`, 3 seeds):
+
+| DS2 | Macro F1 | F1 N | F1 S | F1 V | F1 F | Normal beats falsely flagged |
+|---|---|---|---|---|---|---|
+| Official final CNN+RR (v0.4.0) | 0.521 ± 0.022 | 0.883 | 0.471 | 0.698 | 0.032 | 9,071 (20.5%) |
+| **Follow-up: CNN+RR + template** | **0.705 ± 0.004** | 0.963 | 0.424 | 0.927 | 0.509 | 2,323 (5.3%) |
+
+The false-alarm count is from seed 0. Patient 214 went from 1,840 false alarms to 4, and patient 234 from 1,249 to 2.
+
+Takeaways:
+- **Patient shift was the problem, and subtracting each patient's typical beat fixes most of it.** False alarms fall about 4×, V F1 rises from 0.70 to 0.93, and F, unsolved by every earlier model, reaches F1 0.51.
+- S F1 stays about the same (0.47 → 0.42). The remaining false alarms are mostly normal beats called S (2,081 of 2,323), so S is now the weak spot.
+- Leakage check: the template uses only the beat waveforms and the record ID, never labels, and each patient's template comes from their own beats.
+- **Caveats for the report:**
+  - The idea came from looking at DS2 errors (patients 214 and 234) after the official test. The config was still chosen on DS1 CV with a rule committed before running, but DS2 has now influenced a design decision, so 0.705 is a follow-up result, not a clean held-out one. v0.4.0's 0.521 stays the official number.
+  - The median is taken over the whole recording, future beats included. That's fine for analysing a finished Holter recording; live monitoring would need a running median.
+
 ## Known gaps / next steps
 
 - Single seed, no confidence intervals. Run 3–5 seeds and report mean ± std.

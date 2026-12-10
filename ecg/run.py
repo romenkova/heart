@@ -82,6 +82,7 @@ CNN_DEFAULTS = {
     "lr": 1e-3,
     "cosine": False,
     "weight_power": 1.0,  # 1 = fully balanced class weights, 0.5 = sqrt, 0 = none
+    "f_weight_scale": 1.0,  # extra multiplier on the F class weight only
     "beat_norm": False,
     "augment": False,
     "seed": SEED,
@@ -125,6 +126,7 @@ def train_cnn(beats, train, val, use_rr, config=None):
 
     counts = np.bincount(labels[train], minlength=len(CLASSES))
     weights = (len(train) / (len(CLASSES) * counts)) ** config["weight_power"]
+    weights[CLASSES.index("F")] *= config["f_weight_scale"]
     loss_fn = nn.CrossEntropyLoss(weight=torch.tensor(weights, dtype=torch.float32, device=DEVICE))
 
     model = BeatCNN(n_rr=rr.shape[1], pool_bins=config["pool_bins"]).to(DEVICE)

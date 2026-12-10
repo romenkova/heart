@@ -230,6 +230,24 @@ Takeaways:
 - **F is unsolved by every model** (F1 ≤ 0.05). DS1 has 414 F beats and 372 of them belong to patient 208, so no model sees enough variety of F to generalise.
 - CNN+RR's S F1 varies a lot between seeds (± 0.12), so a single-seed S number shouldn't be quoted for it.
 
+## Follow-up after the final test: false alarms
+
+This section comes *after* the DS2 test above. Those numbers stay the official result, and anything here is a labelled follow-up.
+
+### What we saw
+
+On DS2, the final CNN+RR flags 21% of normal beats as irregular (9,071 of 44,218), and 65% of its irregular calls are false alarms. Most of them are **normal beats called F** (5,205), concentrated in a few patients:
+- patient 214: 1,831 bundle-branch-block beats (counted as N) called F
+- patient 234: 1,249 normal beats called F
+
+Hypothesis: DS1 has only 414 F beats, 372 of them from patient 208, and balanced class weights make each F beat count about 100× a normal beat in the loss. So the model learns "anything a bit unusual is F".
+
+### Stage 4: scale down the F weight
+
+`f_weight_scale` (`ecg/run.py`) multiplies the F class weight only. `python -m ecg.tune 4` runs CNN+RR (1 beat, 40 epochs, cosine) under the same 4-fold patient-wise CV on DS1, with 3 seeds and F weight × 1, 0.3, 0.1, 0.03.
+
+The selection rule is the same as before, fixed before running: the best CV macro F1 among scales with CV S sensitivity ≥ 0.15. The pick then gets one DS2 run, reported next to the official result, not instead of it.
+
 ## Known gaps / next steps
 
 - Single seed, no confidence intervals. Run 3–5 seeds and report mean ± std.

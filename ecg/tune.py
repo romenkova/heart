@@ -5,6 +5,7 @@ Usage: python -m ecg.tune <stage>   (writes results/tuning_<stage>.csv)
 Stage 1 scores on the 3 validation patients with early stopping.
 Stage 2 uses patient-wise k-fold CV over DS1 and fixed-length training.
 Stage 3 puts kNN and SVM through the same CV, over a small grid.
+Stage 4 (CNN+RR only) scales down the F class weight, against false alarms on normal beats.
 """
 import sys
 import time
@@ -41,7 +42,15 @@ STAGES = {
         # MPS needs the pooled length (360 / 4 = 90) divisible by the bin count.
         "context": {**LONG, "input": "context", "pool_bins": 10},
     },
+    # Balanced weights make one F beat count ~100x a normal one; F is mostly one DS1 patient.
+    "4": {
+        "F weight x1": LONG,
+        "F weight x0.3": {**LONG, "f_weight_scale": 0.3},
+        "F weight x0.1": {**LONG, "f_weight_scale": 0.1},
+        "F weight x0.03": {**LONG, "f_weight_scale": 0.03},
+    },
 }
+STAGE_MODELS = {"4": [("CNN+RR", True)]}
 
 
 def knn(k):
@@ -142,7 +151,7 @@ def main():
         print("folds:", ds1_folds(beats))
 
     rows = []
-    for model_name, use_rr in [("CNN", False), ("CNN+RR", True)]:
+    for model_name, use_rr in STAGE_MODELS.get(stage, [("CNN", False), ("CNN+RR", True)]):
         for config_name, config in STAGES[stage].items():
             for seed in SEEDS:
                 started = time.time()
@@ -155,7 +164,8 @@ def main():
     df.to_csv(RESULTS / f"tuning_{stage}.csv", index=False)
     summary = df.groupby(["model", "config"]).agg(
         f1_mean=("macro_f1", "mean"), f1_std=("macro_f1", "std"),
-        **{f"se_{c}": (f"se_{c}", "mean") for c in CLASSES})
+        **{f"se_{c}": (f"se_{c}", "mean") for c in CLASSES},
+        **{f"f1_{c}": (f"f1_{c}", "mean") for c in CLASSES})
     print("\nMean over seeds:")
     print(summary.round(3).to_string())
 

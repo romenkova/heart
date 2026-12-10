@@ -3,7 +3,8 @@
 Usage: python -m ecg.tune <stage>   (writes results/tuning_<stage>.csv)
 
 Stage 1 scores on the 3 validation patients with early stopping.
-Stage 2+ uses patient-wise k-fold CV over DS1 and fixed-length training.
+Stage 2 uses patient-wise k-fold CV over DS1 and fixed-length training.
+Stage 3 puts kNN and SVM through the same CV, over a small grid.
 """
 import sys
 import time
@@ -11,9 +12,14 @@ import time
 import numpy as np
 import pandas as pd
 from sklearn.metrics import precision_recall_fscore_support
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
 
 from ecg.data import CLASSES, DS1, RESULTS, build_beats
-from ecg.run import LABELS, make_splits, predict, train_cnn
+from ecg.features import handcrafted
+from ecg.run import LABELS, cap_normal, make_splits, predict, train_cnn
 
 SEEDS = [0, 1, 2]
 FOLDS = 4
@@ -35,6 +41,29 @@ STAGES = {
         # MPS needs the pooled length (360 / 4 = 90) divisible by the bin count.
         "context": {**LONG, "input": "context", "pool_bins": 10},
     },
+}
+
+
+def knn(k):
+    return make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=k))
+
+
+def svm(c):
+    return make_pipeline(StandardScaler(), SVC(kernel="rbf", C=c, class_weight="balanced"))
+
+
+# Deterministic models, so one run each instead of 3 seeds.
+BASELINES = {
+    "kNN k=1": lambda: knn(1),
+    "kNN k=5": lambda: knn(5),
+    "kNN k=15": lambda: knn(15),
+    "kNN k=31": lambda: knn(31),
+    "kNN k=61": lambda: knn(61),
+    "SVM C=0.01": lambda: svm(0.01),
+    "SVM C=0.03": lambda: svm(0.03),
+    "SVM C=0.1": lambda: svm(0.1),
+    "SVM C=1": lambda: svm(1),
+    "SVM C=10": lambda: svm(10),
 }
 
 
@@ -74,8 +103,39 @@ def cv_run(beats, use_rr, config):
     return score(labels[ds1], pred[ds1])
 
 
+def cv_baseline(beats, X, make_model):
+    records, labels = beats["records"], beats["labels"]
+    ds1 = np.flatnonzero(np.isin(records, DS1))
+    pred = np.full(len(labels), -1)
+    for fold in ds1_folds(beats):
+        held_out = np.flatnonzero(np.isin(records, fold))
+        train = cap_normal(np.setdiff1d(ds1, held_out), labels)
+        model = make_model().fit(X[train], labels[train])
+        pred[held_out] = model.predict(X[held_out])
+    return score(labels[ds1], pred[ds1])
+
+
+def baselines():
+    beats = build_beats()
+    X = handcrafted(beats["waves"], beats["rr"])
+    rows = []
+    for name, make_model in BASELINES.items():
+        started = time.time()
+        row = cv_baseline(beats, X, make_model)
+        rows.append({"model": name.split()[0], "config": name} | row)
+        print(f"{name:10s} macro F1 {row['macro_f1']:.3f}  ({time.time() - started:.0f}s)", flush=True)
+
+    df = pd.DataFrame(rows)
+    df.to_csv(RESULTS / "tuning_3.csv", index=False)
+    print()
+    print(df[["config", "macro_f1"] + [f"se_{c}" for c in CLASSES]].round(3).to_string(index=False))
+
+
 def main():
     stage = sys.argv[1] if len(sys.argv) > 1 else "1"
+    if stage == "3":
+        baselines()
+        return
     run = validation_run if stage == "1" else cv_run
     beats = build_beats()
     if run is cv_run:

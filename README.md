@@ -162,6 +162,54 @@ Takeaways:
 - S stays the weak class for every model (F1 under 0.1 in CV).
 - Decision: keep **CNN+RR with the 1-beat input** as the CNN to beat. Context isn't worth the cost (1.5× training time, worse on S and F).
 
+### Stage 3: baselines under the same CV
+
+Committed stage 2 as tag `v0.3.0`. The CNN now has patient-wise CV numbers, but kNN and SVM only had the old 3-patient numbers, so the hand-crafted vs CNN comparison wasn't like for like. Stage 3 (`python -m ecg.tune 3`) runs kNN and SVM through the same 4 folds, with the same N cap as before (10000 N beats per training set):
+
+- kNN with k = 1, 5, 15, 31, 61.
+- SVM (RBF, balanced class weights) with C = 0.01, 0.03, 0.1, 1, 10.
+- The first grid stopped at k = 15 and C = 0.1, and both winners sat on its edge, so it was extended.
+- Both are deterministic, so there's one run per config instead of 3 seeds.
+
+### Stage 3 results
+
+Same CV as stage 2. CNN+RR is the stage 2 result (mean of 3 seeds).
+
+| Model | Macro F1 | F1 S | F1 V | F1 F | Se N | Se S | Se V | Se F |
+|---|---|---|---|---|---|---|---|---|
+| kNN k=1 | 0.372 | 0.124 | 0.477 | 0.010 | 0.807 | 0.230 | 0.747 | 0.027 |
+| kNN k=5 | 0.383 | 0.081 | 0.533 | 0.011 | 0.869 | 0.108 | 0.713 | 0.022 |
+| kNN k=15 | 0.397 | 0.056 | 0.595 | 0.006 | 0.909 | 0.055 | 0.700 | 0.012 |
+| kNN k=31 | 0.400 | 0.042 | 0.614 | 0.007 | 0.927 | 0.037 | 0.670 | 0.012 |
+| kNN k=61 | **0.403** | 0.031 | 0.629 | 0.009 | 0.944 | 0.024 | 0.643 | 0.012 |
+| SVM C=0.01 | 0.385 | 0.088 | 0.542 | 0.054 | 0.769 | 0.171 | 0.745 | 0.360 |
+| SVM C=0.03 | 0.394 | 0.112 | 0.572 | 0.036 | 0.768 | 0.274 | 0.787 | 0.205 |
+| SVM C=0.1 | 0.391 | **0.142** | 0.527 | 0.038 | 0.766 | **0.340** | 0.815 | 0.169 |
+| SVM C=1 | 0.344 | 0.075 | 0.465 | 0.016 | 0.708 | 0.217 | 0.871 | 0.058 |
+| SVM C=10 | 0.330 | 0.059 | 0.443 | 0.008 | 0.698 | 0.165 | 0.868 | 0.027 |
+| CNN+RR, 1 beat | 0.383 | 0.090 | 0.549 | 0.038 | 0.761 | 0.192 | 0.835 | 0.216 |
+
+Takeaways:
+- **On unseen patients, every model lands at 0.37–0.40 macro F1.** The hand-crafted models match CNN+RR, and the gaps are about the size of the CNN's seed spread (±0.01–0.02).
+- **kNN's macro F1 is misleading.** It rises with k only because the model shifts towards predicting N: Se S falls from 0.23 to 0.02. A larger k would keep "winning" by giving up on S.
+- **SVM with low C (0.03–0.1) is the best model on S**, the class that's hardest without seeing the patient: up to 0.34 sensitivity, against 0.19 for CNN+RR. Its optimum is inside the grid, so the grid covered it.
+- Choosing by macro F1 alone would pick kNN k=61, a model that barely detects S. The final model should be chosen with S and F sensitivity in view, not by macro F1 alone.
+
+### Choosing the final models
+
+The rule is fixed and committed before DS2 is used for anything. Per model family, take the config with the best CV macro F1 among those with **CV S sensitivity ≥ 0.15**. If no config of a family qualifies, take its best macro F1 and say so.
+
+The S floor is there because macro F1 alone rewards giving up on S: it would pick kNN k=61, which catches 2% of S beats. 0.15 means catching at least about 1 in 7.
+
+| Family | Pick | CV macro F1 | CV Se S |
+|---|---|---|---|
+| kNN | k=1 | 0.372 | 0.230 |
+| SVM | C=0.03 | 0.394 | 0.274 |
+| CNN | context window | 0.374 | 0.126, no config qualifies |
+| CNN+RR | 1 beat | 0.383 | 0.192 |
+
+`python -m ecg.final` trains each pick on all of DS1 (CNNs: 40 epochs, cosine LR, 3 seeds, last model) and tests once on DS2. It writes `results/final_metrics.csv` and `results/final_predictions.csv`.
+
 ## Known gaps / next steps
 
 - Single seed, no confidence intervals. Run 3–5 seeds and report mean ± std.

@@ -307,6 +307,14 @@ The rule picks **difference only**. It was then trained on all of DS1 and run on
 
 The false-alarm count is from seed 0. Patient 214 went from 1,840 false alarms to 4, and patient 234 from 1,249 to 2.
 
+Why it works so much better:
+- **The old model's problem:** it learned what "normal" looks like from the 22 DS1 patients. But normal beats differ a lot between people (electrode placement, heart position, conditions like bundle branch block). So a new patient whose normal beats look unusual gets flooded with false alarms. Patient 214's normal beats are all bundle-branch-block shaped, and the old model called 1,840 of them irregular.
+- **The fix:** most of anyone's beats are normal, so the median of all their beats is essentially their personal normal beat. After subtracting it:
+  - normal beats become a nearly flat line, whatever that person's "normal" looks like;
+  - abnormal beats leave a big difference, because they don't match the template.
+- **So the question changes** from "does this look like the training patients' normal beats?" to "is this beat different from *this* patient's usual?". The second question works the same for every patient, much as a cardiologist reads an ECG against the patient's own baseline.
+- **Why S didn't improve:** S beats have a nearly normal shape and are only early in timing, so after subtraction they look flat too. Their only clue is timing, which comes from the RR features, and those didn't change.
+
 Takeaways:
 - **Patient shift was the problem, and subtracting each patient's typical beat fixes most of it.** False alarms fall about 4×, V F1 rises from 0.70 to 0.93, and F, unsolved by every earlier model, reaches F1 0.51.
 - S F1 stays about the same (0.47 → 0.42). The remaining false alarms are mostly normal beats called S (2,081 of 2,323), so S is now the weak spot.

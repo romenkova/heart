@@ -1,4 +1,4 @@
-"""Streamlit demo: the final models on unseen (DS2) patients. Run ecg.run and ecg.final first."""
+"""Streamlit demo: the final models on unseen (DS2) patients. Run ecg.run, ecg.final and ecg.followup first."""
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -22,12 +22,15 @@ BEAT_HELP = {
 COLORS = {"N": "#4C78A8", "S": "#F58518", "V": "#E45756", "F": "#54A24B"}
 
 MODEL_NAMES = {
+    "CNN+RR template": "Neural network, adapted to each patient (follow-up)",
     "kNN k=1": "Nearest neighbour",
     "SVM C=0.03": "Support vector machine",
     "CNN context": "Neural network (sees the signal around the beat)",
     "CNN+RR 1 beat": "Neural network (beat shape + timing)",
 }
 MODEL_HELP = {
+    "CNN+RR template": "Like the timing network, but each beat is compared with this patient's own typical beat, "
+                       "so an unusual-but-normal heart doesn't set off alarms. Added after the official test.",
     "kNN k=1": "Finds the single most similar beat it has seen before and copies its label.",
     "SVM C=0.03": "Learns a boundary between beat types from hand-picked measurements (timing, shape).",
     "CNN context": "Learns its own patterns from the beat and the second before and after it, "
@@ -47,9 +50,11 @@ st.set_page_config(page_title="Irregular heartbeats in new patients", layout="wi
 
 @st.cache_data
 def load_results():
-    final = pd.read_csv(RESULTS / "final_metrics.csv")
+    final = pd.concat([pd.read_csv(RESULTS / "final_metrics.csv"), pd.read_csv(RESULTS / "followup_metrics.csv")])
     final = final.groupby(["model", "class"], as_index=False)[["sensitivity", "precision", "f1"]].mean()
-    return pd.read_csv(RESULTS / "final_predictions.csv"), final, pd.read_csv(RESULTS / "metrics.csv")
+    predictions = pd.concat([pd.read_csv(RESULTS / "final_predictions.csv"),
+                             pd.read_csv(RESULTS / "followup_predictions.csv")])
+    return predictions, final, pd.read_csv(RESULTS / "metrics.csv")
 
 
 @st.cache_data
@@ -185,8 +190,8 @@ ranking.update_layout(yaxis={"title": "score", "tickformat": ".0%", "range": [0,
                       height=340, margin={"t": 10})
 st.plotly_chart(ranking, width="stretch")
 st.caption("Score = how well a model handles all four beat types, averaged (macro F1). "
-           "The neural network that is told the beat timing wins, mostly by finding far more "
-           "early upper-heart (S) beats.")
+           "The patient-adapted network was added after the official test, so it's a follow-up result; "
+           "among the officially tested models, the timing network wins.")
 
 st.subheader("The big question: does it work on new patients?")
 macro = first_metrics[first_metrics["class"] == "macro"].pivot(index="model", columns="protocol", values="f1")

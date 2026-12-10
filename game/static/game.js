@@ -1,4 +1,3 @@
-const ROUNDS_PER_GAME = 10;
 const LEFT = 56;
 const RAIL = 30;
 const LANE = 30;
@@ -23,6 +22,8 @@ const state = {
   totals: { you: 0, cnn: 0 },
   history: [],
   tutorial: null,
+  length: 10,
+  record: { you: 0, cnn: 0 },
 };
 
 async function api(path, body) {
@@ -40,6 +41,7 @@ function show(id) {
   for (const section of document.querySelectorAll("main > section")) {
     section.hidden = section.id !== id;
   }
+  window.scrollTo({ top: 0 });
 }
 
 // ---------- drawing ----------
@@ -193,7 +195,7 @@ function drawTutorial() {
 // ---------- game ----------
 
 async function startGame() {
-  const game = await api("/api/game");
+  const game = await api(`/api/game?rounds=${state.length}`);
   state.fs = game.fs;
   state.rounds = game.rounds;
   state.index = 0;
@@ -204,15 +206,17 @@ async function startGame() {
 }
 
 function startRound() {
+  $("board-scroll").scrollLeft = 0;
   state.picks = new Set();
   state.hover = null;
   state.result = null;
-  $("round-label").textContent = `Strip ${state.index + 1} of ${ROUNDS_PER_GAME}`;
-  $("prompt").textContent = "Click the beats that look irregular (the dots above each beat), then lock in.";
+  $("round-label").textContent = `Strip ${state.index + 1} of ${state.rounds.length}`;
+  $("prompt").textContent = "Tap the dot above each beat that looks irregular, then lock in.";
   $("lock").hidden = false;
   $("next").hidden = true;
   $("legend").hidden = true;
   updateScores();
+  drawPips($("pips"), true);
   drawBoard();
 }
 
@@ -234,6 +238,7 @@ function marksFor(picks, types) {
 
 function drawBoard() {
   const strip = currentStrip();
+  drawMinimap();
   if (!state.result) {
     return drawStrip($("board"), strip, { laneSpace: 2, rail: { picks: state.picks, hover: state.hover } });
   }
@@ -247,6 +252,73 @@ function drawBoard() {
     ],
   });
 }
+
+// ---------- phone scroller: overview bar under the strip ----------
+
+function drawMinimap() {
+  updateScroller();
+  const canvas = $("minimap-canvas");
+  if (canvas.offsetParent === null) return;
+  const { ctx, w, h } = setupCanvas(canvas);
+  const { signal, fs, beats } = currentStrip();
+  const seconds = signal.length / fs;
+  const xOf = (t) => 6 + (t / seconds) * (w - 12);
+
+  if (state.result) {
+    state.result.types.forEach((type, i) => {
+      if (type === "N") return;
+      ctx.fillStyle = COLORS[type] + "44";
+      ctx.fillRect(xOf(beats[i]) - 4, 0, 8, h);
+    });
+  }
+
+  const lo = Math.min(...signal);
+  const hi = Math.max(...signal);
+  const yOf = (v) => h - 8 - ((v - lo) / (hi - lo || 1)) * (h - 18);
+  const step = Math.max(1, Math.floor(signal.length / (w * 2)));
+  ctx.strokeStyle = COLORS.ink;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i < signal.length; i += step) {
+    if (i === 0) ctx.moveTo(xOf(i / fs), yOf(signal[i]));
+    else ctx.lineTo(xOf(i / fs), yOf(signal[i]));
+  }
+  ctx.stroke();
+
+  ctx.fillStyle = COLORS.accent;
+  for (const i of state.picks) {
+    ctx.beginPath(); ctx.arc(xOf(beats[i]), 5, 3, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function updateScroller() {
+  const scroller = $("board-scroll");
+  const max = scroller.scrollWidth - scroller.clientWidth;
+  $("board-frame").classList.toggle("can-left", scroller.scrollLeft > 2);
+  $("board-frame").classList.toggle("can-right", scroller.scrollLeft < max - 2);
+
+  const box = $("minimap").clientWidth;
+  const win = $("minimap-window");
+  win.style.width = `${(scroller.clientWidth / scroller.scrollWidth) * box}px`;
+  win.style.left = `${(scroller.scrollLeft / scroller.scrollWidth) * box}px`;
+}
+
+// Centre the visible part of the strip on where the finger is on the overview bar.
+function scrollFromMinimap(event) {
+  const scroller = $("board-scroll");
+  const rect = $("minimap").getBoundingClientRect();
+  const fraction = (event.clientX - rect.left) / rect.width;
+  scroller.scrollLeft = fraction * scroller.scrollWidth - scroller.clientWidth / 2;
+}
+
+$("board-scroll").addEventListener("scroll", updateScroller, { passive: true });
+$("minimap").addEventListener("pointerdown", (event) => {
+  $("minimap").setPointerCapture(event.pointerId);
+  scrollFromMinimap(event);
+});
+$("minimap").addEventListener("pointermove", (event) => {
+  if ($("minimap").hasPointerCapture(event.pointerId)) scrollFromMinimap(event);
+});
 
 function beatAt(event) {
   const canvas = $("board");
@@ -285,7 +357,8 @@ function onBoardClick(event) {
 
 function describe(who, s) {
   const sign = s.points > 0 ? "+" : "";
-  return `${who}: ${s.hits} caught, ${s.misses} missed, ${s.false_alarms} false alarm${s.false_alarms === 1 ? "" : "s"} (${sign}${s.points})`;
+  const tone = s.points > 0 ? "good" : s.points < 0 ? "bad" : "";
+  return `<b>${who}</b>: ${s.hits} caught, ${s.misses} missed, ${s.false_alarms} false alarm${s.false_alarms === 1 ? "" : "s"} <b class="${tone}">(${sign}${s.points})</b>`;
 }
 
 async function lockIn() {
@@ -303,28 +376,61 @@ async function lockIn() {
 
   const nothingWrong = types.every((t) => t === "N");
   const lead = nothingWrong ? "Trick strip: every beat here was normal. " : "";
-  $("prompt").textContent = `${lead}${describe("You", you)}. ${describe("CNN", cnn)}.`;
+  $("prompt").innerHTML = `${lead}${describe("You", you)}. ${describe("CNN", cnn)}.`;
   $("lock").hidden = true;
   $("next").hidden = false;
-  $("next").textContent = state.index + 1 < ROUNDS_PER_GAME ? "Next strip" : "See final score";
+  $("next").textContent = state.index + 1 < state.rounds.length ? "Next strip" : "See final score";
   $("legend").hidden = false;
-  updateScores();
+  updateScores(true);
+  drawPips($("pips"), false);
   drawBoard();
 }
 
 function nextRound() {
   state.index += 1;
-  if (state.index < ROUNDS_PER_GAME) startRound(); else showFinal();
+  if (state.index < state.rounds.length) startRound(); else showFinal();
 }
 
-function updateScores() {
-  $("score-you").textContent = state.totals.you;
-  $("score-cnn").textContent = state.totals.cnn;
+function setScore(el, value, animate) {
+  const changed = el.textContent !== String(value);
+  el.textContent = value;
+  if (animate && changed) {
+    el.classList.remove("bump");
+    void el.offsetWidth; // restart the animation
+    el.classList.add("bump");
+  }
+}
+
+function updateScores(animate = false) {
+  setScore($("score-you"), state.totals.you, animate);
+  setScore($("score-cnn"), state.totals.cnn, animate);
+}
+
+// One pip per strip, coloured by who won it.
+function drawPips(container, markCurrent) {
+  container.innerHTML = "";
+  for (let i = 0; i < state.rounds.length; i++) {
+    const pip = document.createElement("span");
+    pip.className = "pip";
+    const h = state.history[i];
+    if (h) pip.classList.add(h.you.points > h.cnn.points ? "you" : h.you.points < h.cnn.points ? "cnn" : "tie");
+    else if (markCurrent && i === state.index) pip.classList.add("current");
+    container.appendChild(pip);
+  }
+}
+
+function updateRecord() {
+  $("record-you").textContent = state.record.you;
+  $("record-cnn").textContent = state.record.cnn;
 }
 
 function showFinal() {
   const { you, cnn } = state.totals;
   $("verdict").textContent = you > cnn ? "You beat the CNN!" : you < cnn ? "The CNN wins this time." : "It's a tie.";
+  if (you > cnn) state.record.you += 1;
+  if (you < cnn) state.record.cnn += 1;
+  updateRecord();
+  drawPips($("final-pips"), false);
   $("final-you").textContent = you;
   $("final-cnn").textContent = cnn;
 
@@ -337,14 +443,92 @@ function showFinal() {
 
 // ---------- wiring ----------
 
+function inGame() {
+  return !$("play").hidden && state.result === null;
+}
+
+function navigate(target) {
+  if (inGame() && state.index > 0 && !confirmLeave()) return;
+  if (target === "tutorial") showTutorial();
+  else {
+    show("home");
+    if (target === "about") $("about").scrollIntoView({ behavior: "smooth" });
+  }
+}
+
+// Leaving mid-game drops the game; only ask once a strip has been played.
+function confirmLeave() {
+  return window.confirm("Leave this game? Your current score will be lost.");
+}
+
+for (const link of document.querySelectorAll("[data-nav]")) {
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    navigate(link.dataset.nav);
+  });
+}
+
+for (const option of document.querySelectorAll(".segmented button")) {
+  option.addEventListener("click", () => {
+    state.length = Number(option.dataset.rounds);
+    for (const other of document.querySelectorAll(".segmented button")) {
+      other.setAttribute("aria-checked", String(other === option));
+    }
+  });
+}
+
+$("play-now").addEventListener("click", startGame);
 $("to-tutorial").addEventListener("click", showTutorial);
-$("skip-tutorial").addEventListener("click", startGame);
 $("start").addEventListener("click", startGame);
 $("lock").addEventListener("click", lockIn);
 $("next").addEventListener("click", nextRound);
 $("again").addEventListener("click", startGame);
+$("home-btn").addEventListener("click", () => show("home"));
 $("board").addEventListener("mousemove", onBoardMove);
+$("board").addEventListener("mouseleave", () => {
+  if (state.hover === null || state.result) return;
+  state.hover = null;
+  drawBoard();
+});
 $("board").addEventListener("click", onBoardClick);
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || $("play").hidden || event.target.tagName === "BUTTON") return;
+  event.preventDefault();
+  if (!$("lock").hidden && !$("lock").disabled) lockIn();
+  else if (!$("next").hidden) nextRound();
+});
+
+// ---------- home: stacking step cards on phones ----------
+
+const phone = window.matchMedia("(max-width: 600px)");
+
+// A card shrinks and dims as the next card slides over it.
+function stackSteps() {
+  const steps = [...document.querySelectorAll(".step")];
+  steps.forEach((step, i) => {
+    const next = steps[i + 1];
+    let covered = 0;
+    if (phone.matches && next && !$("home").hidden) {
+      const top = step.getBoundingClientRect().top;
+      const bottom = top + step.offsetHeight;
+      covered = Math.min(1, Math.max(0, (bottom - next.getBoundingClientRect().top) / step.offsetHeight));
+    }
+    step.style.transform = covered ? `scale(${1 - 0.07 * covered})` : "";
+    step.style.filter = covered ? `brightness(${1 - 0.06 * covered})` : "";
+  });
+}
+
+let stackQueued = false;
+window.addEventListener("scroll", () => {
+  if (stackQueued) return;
+  stackQueued = true;
+  requestAnimationFrame(() => {
+    stackQueued = false;
+    stackSteps();
+  });
+}, { passive: true });
+phone.addEventListener("change", stackSteps);
 
 window.addEventListener("resize", () => {
   if (!$("play").hidden) drawBoard();

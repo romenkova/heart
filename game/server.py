@@ -3,7 +3,7 @@ import json
 import random
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -11,7 +11,13 @@ from ecg.data import RESULTS
 
 GAME = json.loads((RESULTS / "game.json").read_text())
 ROUNDS = {r["id"]: r for r in GAME["rounds"]}
-GAME_ORDER = ["easy", "easy", "easy", "normal", "mixed", "mixed", "hard", "normal", "hard", "hard"]
+# Difficulty ramps up within a game; every order fits the tier pools (easy/normal/hard 40, mixed 30).
+GAME_ORDERS = {
+    5: ["easy", "easy", "mixed", "normal", "hard"],
+    10: ["easy", "easy", "easy", "normal", "mixed", "mixed", "hard", "normal", "hard", "hard"],
+    20: ["easy", "easy", "easy", "easy", "normal", "mixed", "easy", "normal", "mixed", "mixed",
+         "hard", "normal", "hard", "mixed", "hard", "hard", "normal", "hard", "mixed", "hard"],
+}
 
 app = FastAPI(title="Beat the CNN")
 
@@ -33,12 +39,15 @@ def tutorial():
 
 
 @app.get("/api/game")
-def new_game():
+def new_game(rounds: int = Query(10)):
+    order = GAME_ORDERS.get(rounds)
+    if order is None:
+        raise HTTPException(400, f"rounds must be one of {sorted(GAME_ORDERS)}")
     by_tier = {}
     for r in GAME["rounds"]:
         by_tier.setdefault(r["tier"], []).append(r)
-    chosen = {name: random.sample(by_tier[name], GAME_ORDER.count(name)) for name in set(GAME_ORDER)}
-    rounds = [chosen[name].pop() for name in GAME_ORDER]
+    chosen = {name: random.sample(by_tier[name], order.count(name)) for name in set(order)}
+    rounds = [chosen[name].pop() for name in order]
     return {
         "fs": GAME["fs"],
         "rounds": [{"id": r["id"], "signal": r["signal"], "beats": [b["t"] for b in r["beats"]]}

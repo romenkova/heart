@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Heartbeat classification for unseen patients (MIT-BIH, inter-patient)"
 requires-python = ">=3.11,<3.14"
 dependencies = [
+    "fastapi>=0.167.0",
     "numpy",
     "pandas",
     "plotly",
@@ -12,5 +13,6 @@ dependencies = [
     "scipy",
     "streamlit",
     "torch",
+    "uvicorn>=0.56.0",
     "wfdb",
 ]

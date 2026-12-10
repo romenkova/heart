@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Beat the CNN</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section id="intro">
+    <p class="eyebrow">A heartbeat game</p>
+    <h1>Beat the CNN</h1>
+    <p class="lead">
+      Doctors read ECGs to find irregular heartbeats hidden among thousands of normal ones.
+      We trained a neural network (a CNN) to do the same. Can you do better?
+    </p>
+    <p>
+      You get 10 strips of real ECG from patients that <b>neither you nor the CNN</b> has seen before.
+      Click every beat that looks wrong.
+    </p>
+    <div class="actions">
+      <button id="to-tutorial" class="primary">Show me how</button>
+      <button id="skip-tutorial">Skip to the game</button>
+    </div>
+  </section>
+
+  <section id="tutorial" hidden>
+    <h2>What to look for</h2>
+    <p>Each spike is one heartbeat. A healthy heart beats in a steady rhythm, and every beat looks alike.</p>
+
+    <div class="example">
+      <h3><span class="chip V">V</span> The odd shape</h3>
+      <p>Comes from the lower chambers. Usually <b>wider, taller or upside down</b>. Easy to spot once you know.</p>
+      <canvas id="tutorial-V" class="strip small"></canvas>
+    </div>
+
+    <div class="example">
+      <h3><span class="chip S">S</span> The early one</h3>
+      <p>Comes from the upper chambers. Looks almost normal but <b>arrives too early</b>: watch the gap before it shrink. This is the tricky one.</p>
+      <canvas id="tutorial-S" class="strip small"></canvas>
+    </div>
+
+    <div class="rules">
+      <h3>Scoring</h3>
+      <p><b>+1</b> for every irregular beat you catch. <b>−1</b> for every normal beat you flag. Some strips have nothing wrong at all.</p>
+    </div>
+    <div class="actions"><button id="start" class="primary">Start the game</button></div>
+  </section>
+
+  <section id="play" hidden>
+    <header class="scorebar">
+      <span id="round-label"></span>
+      <span class="scores"><b>You</b> <span id="score-you">0</span> <span class="vs">vs</span> <span id="score-cnn">0</span> <b>CNN</b></span>
+    </header>
+    <p id="prompt" class="prompt">Click the beats that look irregular, then lock in.</p>
+    <canvas id="board" class="strip"></canvas>
+    <div id="legend" class="legend" hidden>
+      <span><i class="mark hit"></i> caught</span>
+      <span><i class="mark miss"></i> missed</span>
+      <span><i class="mark false"></i> false alarm</span>
+      <span><i class="band"></i> really irregular</span>
+    </div>
+    <div class="actions">
+      <button id="lock" class="primary">Lock in</button>
+      <button id="next" class="primary" hidden>Next strip</button>
+    </div>
+  </section>
+
+  <section id="final" hidden>
+    <p class="eyebrow">Final score</p>
+    <h1 id="verdict"></h1>
+    <p class="big-score"><b>You</b> <span id="final-you"></span> <span class="vs">vs</span> <span id="final-cnn"></span> <b>CNN</b></p>
+    <table id="summary">
+      <thead><tr><th></th><th>Caught</th><th>Missed</th><th>False alarms</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="note">
+      The CNN was trained on 22 other patients and never saw these ones, just like you.
+      It's the best of our models on new patients, and it still struggles: that's what this project is about.
+    </p>
+    <div class="actions"><button id="again" class="primary">Play again</button></div>
+  </section>
+</main>
+<script src="game.js"></script>
+</body>
+</html>

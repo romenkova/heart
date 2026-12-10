@@ -8,6 +8,8 @@ MIT-BIH Arrhythmia DB, MLII lead, AAMI classes N / S / V / F, de Chazal inter-pa
 uv sync
 uv run python -m ecg.run       # ~10 min on CPU, writes results/
 uv run streamlit run app.py    # results explorer
+uv run python -m ecg.game_data # builds results/game.json for the game
+uv run uvicorn game.server:app # game at http://127.0.0.1:8000
 ```
 
 The first run downloads MIT-BIH into `data/mitdb/` and caches the segmented beats in `data/beats.npz`.
@@ -43,6 +45,23 @@ The first run downloads MIT-BIH into `data/mitdb/` and caches the segmented beat
     - a per-type table for that patient (right / missed / wrongly called this)
     - sensitivity and precision over all unseen patients, phrased as "finds this many" and "when it says this type, it's right"
     - a seen-vs-unseen bar chart of macro F1
+14. **Moved `RESULTS`** into `ecg/data.py`, so the app and the game don't import torch just to find the results folder.
+15. **Game rounds** (`ecg/game_data.py`):
+    - Cut every DS2 record into 10 s strips. A strip is kept only if every beat in it has a label (so every visible beat is clickable and scored), it has at least 8 beats, and at most 5 are irregular.
+    - Each strip is sorted by its true labels: easy (only V), hard (only S), mixed (several types, or F), normal (none).
+    - Up to 40 strips are sampled per tier, at most 5 per patient. The result is 150 strips (only 30 mixed exist).
+    - Each beat stores its true label and the CNN+RR prediction, which comes from the existing `predictions.csv` (no live inference).
+    - Two tutorial strips (one V, one S) come from DS1 training patients, so the tutorial doesn't spoil the test set.
+    - The signal is downsampled to 180 Hz to keep `game.json` at about 2 MB.
+16. **Game server** (`game/server.py`, FastAPI):
+    - `GET /api/game` returns 10 strips in the order easy ×3, normal, mixed ×2, hard, normal, hard ×2. Only the signal and the beat times are sent, no labels.
+    - `POST /api/rounds/{id}/check` takes the player's picks and returns the truth, the CNN's picks and both scores. The answers stay server-side.
+    - Scoring: +1 per irregular beat caught, −1 per normal beat flagged.
+    - `game/static/` is served at `/`.
+17. **Game frontend** (`game/static/`, plain HTML/JS/canvas):
+    - Screens: intro → tutorial → 10 strips → final score.
+    - The strip is drawn on ECG-paper grid. The player clicks the dot above a beat to flag it.
+    - After locking in, the real irregular beats are shaded and two lanes show the player and the CNN: caught / missed / false alarm.
 
 ## First results (seed 0, single run)
 

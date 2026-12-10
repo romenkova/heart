@@ -6,7 +6,7 @@ import pandas as pd
 
 from ecg.data import CLASSES, DS1, DS2, FS, RESULTS, build_beats, load_record
 
-MODEL = "CNN+RR"
+MODEL = "CNN+RR 1 beat"
 WINDOW_S = 10
 TUTORIAL_S = 6
 DOWNSAMPLE = 2
@@ -104,7 +104,7 @@ def tutorial_strip(beats, cls, signals):
 
 
 def main():
-    preds = pd.read_csv(RESULTS / "predictions.csv")
+    preds = pd.read_csv(RESULTS / "final_predictions.csv")
     preds = preds[preds.model == MODEL]
     rounds = pick_rounds(candidate_rounds(preds))
 

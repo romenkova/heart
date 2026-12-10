@@ -6,9 +6,10 @@ MIT-BIH Arrhythmia DB, MLII lead, AAMI classes N / S / V / F, de Chazal inter-pa
 
 ```
 uv sync
-uv run python -m ecg.run       # ~10 min on CPU, writes results/
-uv run streamlit run app.py    # results explorer
-uv run python -m ecg.game_data # builds results/game.json for the game
+uv run python -m ecg.run       # first version, both protocols, writes results/
+uv run python -m ecg.final     # final models on DS2, ~5 min on Apple GPU
+uv run streamlit run app.py    # results explorer (final models)
+uv run python -m ecg.game_data # builds results/game.json, opponent = final CNN+RR
 uv run uvicorn game.server:app # game at http://127.0.0.1:8000
 ```
 

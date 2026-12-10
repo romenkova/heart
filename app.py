@@ -1,4 +1,4 @@
-"""Streamlit demo: model predictions on unseen (DS2) patients. Run ecg.run first."""
+"""Streamlit demo: the final models on unseen (DS2) patients. Run ecg.run and ecg.final first."""
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -22,16 +22,24 @@ BEAT_HELP = {
 COLORS = {"N": "#4C78A8", "S": "#F58518", "V": "#E45756", "F": "#54A24B"}
 
 MODEL_NAMES = {
+    "kNN k=1": "Nearest neighbour",
+    "SVM C=0.03": "Support vector machine",
+    "CNN context": "Neural network (sees the signal around the beat)",
+    "CNN+RR 1 beat": "Neural network (beat shape + timing)",
+}
+MODEL_HELP = {
+    "kNN k=1": "Finds the single most similar beat it has seen before and copies its label.",
+    "SVM C=0.03": "Learns a boundary between beat types from hand-picked measurements (timing, shape).",
+    "CNN context": "Learns its own patterns from the beat and the second before and after it, "
+                   "so it can notice when a beat comes early.",
+    "CNN+RR 1 beat": "Learns its own patterns from the beat's shape, and is also told how early or late it came.",
+}
+# The first version's untuned models: the only run with scores on patients the models learned from.
+FIRST_VERSION_NAMES = {
     "kNN": "Nearest neighbours",
     "SVM": "Support vector machine",
     "CNN": "Neural network (shape only)",
     "CNN+RR": "Neural network (shape + timing)",
-}
-MODEL_HELP = {
-    "kNN": "Finds the most similar beats it has seen before and copies their label.",
-    "SVM": "Learns a boundary between beat types from hand-picked measurements (timing, shape).",
-    "CNN": "Learns its own patterns straight from the beat's shape.",
-    "CNN+RR": "Same neural network, but also told how early or late each beat came.",
 }
 
 st.set_page_config(page_title="Irregular heartbeats in new patients", layout="wide")
@@ -39,7 +47,9 @@ st.set_page_config(page_title="Irregular heartbeats in new patients", layout="wi
 
 @st.cache_data
 def load_results():
-    return pd.read_csv(RESULTS / "predictions.csv"), pd.read_csv(RESULTS / "metrics.csv")
+    final = pd.read_csv(RESULTS / "final_metrics.csv")
+    final = final.groupby(["model", "class"], as_index=False)[["sensitivity", "precision", "f1"]].mean()
+    return pd.read_csv(RESULTS / "final_predictions.csv"), final, pd.read_csv(RESULTS / "metrics.csv")
 
 
 @st.cache_data
@@ -52,7 +62,7 @@ def pct(x):
     return f"{x:.0%}"
 
 
-predictions, metrics = load_results()
+predictions, final_metrics, first_metrics = load_results()
 truth = predictions[predictions.model == predictions.model.iloc[0]]
 irregular_counts = truth[truth.true != "N"].groupby("record").size()
 
@@ -157,17 +167,31 @@ st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 st.caption("“Wrongly called this” = beats of another type that the model mislabelled as this one.")
 
 st.subheader("How does it do across all 22 new patients?")
-overall = metrics[(metrics.protocol == "inter") & (metrics.model == model) & (metrics["class"] != "macro")]
+overall = final_metrics[(final_metrics.model == model) & (final_metrics["class"] != "macro")]
 st.dataframe(pd.DataFrame({
     "Beat type": overall["class"].map(BEAT_NAMES),
     "Finds this many of them": overall["sensitivity"].map(pct),
     "When it says this type, it's right": overall["precision"].map(pct),
 }), hide_index=True, width="stretch")
+st.caption("The neural networks were trained 3 times; these numbers are the average. "
+           "The recording above shows the first of the 3.")
+
+st.subheader("Which model is best on new patients?")
+final_macro = final_metrics[final_metrics["class"] == "macro"].set_index("model")["f1"].reindex(list(MODEL_NAMES))
+ranking = go.Figure()
+ranking.add_bar(x=[MODEL_NAMES[m] for m in final_macro.index], y=final_macro, marker_color="#3182bd",
+                text=final_macro.map(pct), textposition="outside")
+ranking.update_layout(yaxis={"title": "score", "tickformat": ".0%", "range": [0, 1.05]},
+                      height=340, margin={"t": 10})
+st.plotly_chart(ranking, width="stretch")
+st.caption("Score = how well a model handles all four beat types, averaged (macro F1). "
+           "The neural network that is told the beat timing wins, mostly by finding far more "
+           "early upper-heart (S) beats.")
 
 st.subheader("The big question: does it work on new patients?")
-macro = metrics[metrics["class"] == "macro"].pivot(index="model", columns="protocol", values="f1")
-macro = macro.reindex(list(MODEL_NAMES))
-names = [MODEL_NAMES[m] for m in macro.index]
+macro = first_metrics[first_metrics["class"] == "macro"].pivot(index="model", columns="protocol", values="f1")
+macro = macro.reindex(list(FIRST_VERSION_NAMES))
+names = [FIRST_VERSION_NAMES[m] for m in macro.index]
 bars = go.Figure()
 bars.add_bar(x=names, y=macro["intra"], name="Patients it learned from", marker_color="#9ecae1",
              text=macro["intra"].map(pct), textposition="outside")
@@ -176,6 +200,6 @@ bars.add_bar(x=names, y=macro["inter"], name="New patients", marker_color="#3182
 bars.update_layout(barmode="group", yaxis={"title": "score", "tickformat": ".0%", "range": [0, 1.05]},
                    height=380, margin={"t": 10}, legend={"orientation": "h", "y": -0.2})
 st.plotly_chart(bars, width="stretch")
-st.caption("Score = how well a model handles all four beat types, averaged (macro F1). "
+st.caption("From the first, untuned version of the models, the only run tested on both groups. "
            "Every model looks good on patients it has already seen and drops a lot on new ones. "
            "That gap is the whole point of this project.")

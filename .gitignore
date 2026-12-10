@@ -1,5 +1,6 @@
 data/
-results/
+results/*
+!results/game.json
 .venv/
 __pycache__/
 .DS_Store

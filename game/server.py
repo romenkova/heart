@@ -7,8 +7,8 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from ecg.data import RESULTS
-
+# Not imported from ecg.data, so the deployed game doesn't need numpy/scipy/wfdb.
+RESULTS = Path(__file__).resolve().parent.parent / "results"
 GAME = json.loads((RESULTS / "game.json").read_text())
 ROUNDS = {r["id"]: r for r in GAME["rounds"]}
 # Difficulty ramps up within a game; every order fits the tier pools (easy/normal/hard 40, mixed 30).

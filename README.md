@@ -28,7 +28,7 @@ The first run downloads MIT-BIH into `data/mitdb/` and caches the segmented beat
    | DS1 | 45 824 | 943 | 3 788 | 414 |
    | DS2 | 44 218 | 1 836 | 3 219 | 388 |
 
-7. **RR features** (`rr_features`): pre-RR, post-RR, and local RR (mean of the last 10), each also divided by the patient's mean RR. They use only peak times and no labels, so computing them on test patients is legitimate.
+7. **RR features** (`rr_features`): pre-RR, post-RR, and local RR (mean of the last 10), each also divided by the patient's mean RR. They use only peak times and no labels, so computing them on test patients is legitimate. The patient's mean RR comes from the test patient's own recording, so the model adapts to each new patient's heart rate without ever seeing their labels.
 8. **Hand-crafted features** (`ecg/features.py`): the 6 RR features, the db1 level-3 wavelet approximation of the beat (30 coefficients), and max/min/std amplitude.
 9. **Models:**
    - **kNN** (k = 5) and **SVM** (RBF, `class_weight="balanced"`) on the hand-crafted features, standardized. N is subsampled to 10 000 training beats to keep SVM training fast.
@@ -128,6 +128,39 @@ Takeaways:
 - Softer class weights and beat normalisation make things worse. Rare classes need the strong weights, and amplitude carries real information (V beats are big).
 - Plain CNN S sensitivity stays near zero in every config. The cause is structural: the CNN sees one beat (650 ms) and cannot see whether it came early. Adding RR is still the single biggest gain.
 - Three validation patients are a small, noisy yardstick (only 19 F beats). Different configs win on different classes.
+
+### Stage 2: context window + patient-wise CV
+
+Committed stage 1 as tag `v0.2.0`, then:
+
+1. **Context window** (`ecg/data.py`): every beat also stores ±1 s of signal around it (720 samples downsampled ×2 → 360), so the CNN sees the neighbouring beats and can learn timing itself. The signal is edge-padded so beats near the record ends are kept and the beat set stays identical. The beat cache rebuilds automatically if it has no `context`.
+2. **Position-aware pooling** (`ecg/models.py`, `pool_bins`): with global average pooling the CNN can't tell which of the 2–3 beats in the window it is classifying. The context model pools into 10 time bins and flattens. 10 rather than 8 because MPS needs the pooled length (90) to divide evenly. `pool_bins=1` is the old model.
+3. **Patient-wise 4-fold CV on DS1** (`ecg/tune.py`) replaces the 3 validation patients, which proved too noisy:
+   - The 22 DS1 patients are sorted by S-beat count and dealt round-robin into 4 folds, so every fold has some S.
+   - Each patient is predicted once while held out, and macro F1 is computed over all DS1 out-of-fold predictions together.
+   - Folds: [209, 220, 108, 112, 106, 122], [201, 223, 101, 203, 109, 230], [207, 124, 205, 208, 115], [118, 114, 215, 116, 119].
+   - Caveat: patient 208 holds 372 of DS1's 414 F beats, so when its fold is held out, training sees almost no F.
+4. **Fixed-length training** (`train_cnn` with `val=None`): 40 epochs with cosine LR (the stage 1 winner), keeping the last model. No early stopping, so the held-out fold is never used for model selection. Measured on MPS: 1.0 s/epoch for 1 beat and 2.1 s/epoch for context, about 50 min for the whole stage.
+5. **Stage 2 configs**, CNN and CNN+RR, 3 seeds each: `1 beat` vs `context`.
+
+### Stage 2 results
+
+Macro F1 on DS1 out-of-fold predictions (4-fold patient-wise CV), mean ± std over 3 seeds, and mean sensitivity per class:
+
+| Model | Input | Macro F1 | Se N | Se S | Se V | Se F |
+|---|---|---|---|---|---|---|
+| CNN | 1 beat | 0.339 ± 0.005 | 0.672 | 0.067 | 0.821 | 0.126 |
+| CNN | context | **0.374 ± 0.009** | 0.830 | 0.126 | 0.874 | 0.005 |
+| CNN+RR | 1 beat | **0.383 ± 0.009** | 0.761 | 0.192 | 0.835 | 0.216 |
+| CNN+RR | context | 0.379 ± 0.019 | 0.836 | 0.134 | 0.878 | 0.005 |
+
+Takeaways:
+- These numbers are lower than stage 1's because CV is a harder test: all 22 DS1 patients are held out in turn, not 3. Don't compare them with stage 1 or v0.1.0.
+- **The context window helps the plain CNN** (+0.035, well outside the seed spread). With the neighbouring beats in view, it catches twice as many S beats and makes fewer false alarms on N. So the CNN can learn some timing from the raw signal by itself.
+- **It adds nothing on top of the RR features.** CNN+RR scores the same with either input, and S sensitivity is actually lower with context (0.13 vs 0.19). The explicit RR features still carry timing better than the CNN learns it.
+- **With context, F drops to ~0 for both models.** In CV, F mostly means patient 208, and the context models don't catch its F beats at all, which the 1-beat models partly do. The reason is unknown; one possibility is that the ×2 downsampling of the context window loses fine shape detail.
+- S stays the weak class for every model (F1 under 0.1 in CV).
+- Decision: keep **CNN+RR with the 1-beat input** as the CNN to beat. Context isn't worth the cost (1.5× training time, worse on S and F).
 
 ## Known gaps / next steps
 

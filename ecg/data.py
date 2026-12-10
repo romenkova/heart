@@ -13,6 +13,8 @@ RESULTS = ROOT / "results"
 FS = 360
 BEFORE = 90  # 250 ms before the R-peak
 AFTER = 144  # 400 ms after
+CONTEXT = 360  # ±1 s around the beat, for the context CNN
+CONTEXT_DOWNSAMPLE = 2
 
 # de Chazal et al. 2004 inter-patient split; paced records 102, 104, 107, 217 excluded.
 DS1 = [101, 106, 108, 109, 112, 114, 115, 116, 118, 119, 122,
@@ -73,19 +75,24 @@ def rr_features(peaks):
 def build_beats():
     """All labelled beats of DS1 and DS2, cached to data/beats.npz."""
     if CACHE.exists():
-        return dict(np.load(CACHE))
+        beats = dict(np.load(CACHE))
+        if "context" in beats:
+            return beats
 
     download()
-    waves, rrs, labels, records, samples = [], [], [], [], []
+    waves, contexts, rrs, labels, records, samples = [], [], [], [], [], []
     for record in DS1 + DS2:
         signal, peaks, symbols = load_record(record)
         rr = rr_features(peaks)
+        # Edge padding keeps beats near the record ends, so the beat set matches the 1-beat windows.
+        padded = np.pad(signal, CONTEXT, mode="edge")
         for i in range(1, len(peaks) - 1):
             label = AAMI.get(symbols[i])
             peak = peaks[i]
             if label is None or peak < BEFORE or peak + AFTER > len(signal):
                 continue
             waves.append(signal[peak - BEFORE:peak + AFTER])
+            contexts.append(padded[peak:peak + 2 * CONTEXT:CONTEXT_DOWNSAMPLE])
             rrs.append(rr[i])
             labels.append(CLASSES.index(label))
             records.append(record)
@@ -93,6 +100,7 @@ def build_beats():
 
     beats = {
         "waves": np.array(waves, dtype=np.float32),
+        "context": np.array(contexts, dtype=np.float32),
         "rr": np.array(rrs, dtype=np.float32),
         "labels": np.array(labels),
         "records": np.array(records),

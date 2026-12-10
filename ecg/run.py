@@ -86,6 +86,8 @@ CNN_DEFAULTS = {
     "augment": False,
     "seed": SEED,
     "verbose": True,
+    "input": "waves",  # "waves" = one beat, "context" = ±1 s around it
+    "pool_bins": 1,
 }
 
 
@@ -100,12 +102,15 @@ def augment(waves):
 
 
 def train_cnn(beats, train, val, use_rr, config=None):
-    """Returns (model, waves, rr, best validation macro F1)."""
+    """Returns (model, waves, rr, best validation macro F1).
+
+    With val=None it trains for the full epochs and keeps the last model.
+    """
     config = {**CNN_DEFAULTS, **(config or {})}
     torch.manual_seed(config["seed"])
     labels = beats["labels"]
 
-    waves = beats["waves"] - beats["waves"].mean(1, keepdims=True)
+    waves = beats[config["input"]] - beats[config["input"]].mean(1, keepdims=True)
     if config["beat_norm"]:
         waves = waves / (waves.std(1, keepdims=True) + 1e-6)
     else:
@@ -122,7 +127,7 @@ def train_cnn(beats, train, val, use_rr, config=None):
     weights = (len(train) / (len(CLASSES) * counts)) ** config["weight_power"]
     loss_fn = nn.CrossEntropyLoss(weight=torch.tensor(weights, dtype=torch.float32, device=DEVICE))
 
-    model = BeatCNN(n_rr=rr.shape[1]).to(DEVICE)
+    model = BeatCNN(n_rr=rr.shape[1], pool_bins=config["pool_bins"]).to(DEVICE)
     optimizer = torch.optim.Adam(model.parameters(), lr=config["lr"])
     scheduler = None
     if config["cosine"]:
@@ -143,6 +148,8 @@ def train_cnn(beats, train, val, use_rr, config=None):
             optimizer.step()
         if scheduler:
             scheduler.step()
+        if val is None:
+            continue
         val_f1 = f1_score(labels[val], predict(model, waves[val], rr[val]),
                           labels=LABELS, average="macro", zero_division=0)
         if config["verbose"]:
@@ -150,7 +157,8 @@ def train_cnn(beats, train, val, use_rr, config=None):
         if val_f1 > best_f1:
             best_f1, best_state = val_f1, copy.deepcopy(model.state_dict())
 
-    model.load_state_dict(best_state)
+    if best_state is not None:
+        model.load_state_dict(best_state)
     return model, waves, rr, best_f1
 
 

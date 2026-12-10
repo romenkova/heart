@@ -11,7 +11,6 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 from torch import nn
-from torch.utils.data import DataLoader, TensorDataset
 
 from ecg.data import CLASSES, DS1, DS2, RESULTS, VAL, build_beats
 from ecg.features import handcrafted
@@ -21,6 +20,8 @@ SEED = 0
 EPOCHS = 15
 N_CAP = 10000
 LABELS = list(range(len(CLASSES)))
+DEVICE = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
+BATCH = 256
 
 
 def make_splits(beats):
@@ -72,44 +73,89 @@ def predict(model, waves, rr):
     with torch.no_grad():
         return torch.cat([
             model(w, r).argmax(1) for w, r in zip(waves.split(4096), rr.split(4096))
-        ]).numpy()
+        ]).cpu().numpy()
 
 
-def run_cnn(beats, train, val, test, use_rr):
-    torch.manual_seed(SEED)
+# Defaults are the v0.1.0 settings; runs aren't bit-identical to it (GPU, different batching).
+CNN_DEFAULTS = {
+    "epochs": EPOCHS,
+    "lr": 1e-3,
+    "cosine": False,
+    "weight_power": 1.0,  # 1 = fully balanced class weights, 0.5 = sqrt, 0 = none
+    "beat_norm": False,
+    "augment": False,
+    "seed": SEED,
+    "verbose": True,
+}
+
+
+def augment(waves):
+    """Random amplitude scale, baseline offset, noise and a small time shift, per batch."""
+    n = len(waves)
+    scale = 1 + 0.2 * (2 * torch.rand(n, 1, device=waves.device) - 1)
+    offset = 0.1 * torch.randn(n, 1, device=waves.device)
+    noise = 0.03 * torch.randn_like(waves)
+    shift = int(torch.randint(-5, 6, (1,)))
+    return torch.roll(waves, shift, dims=1) * scale + offset + noise
+
+
+def train_cnn(beats, train, val, use_rr, config=None):
+    """Returns (model, waves, rr, best validation macro F1)."""
+    config = {**CNN_DEFAULTS, **(config or {})}
+    torch.manual_seed(config["seed"])
     labels = beats["labels"]
 
     waves = beats["waves"] - beats["waves"].mean(1, keepdims=True)
-    waves = torch.tensor(waves / waves[train].std())
+    if config["beat_norm"]:
+        waves = waves / (waves.std(1, keepdims=True) + 1e-6)
+    else:
+        waves = waves / waves[train].std()
+    waves = torch.tensor(waves, device=DEVICE)
     if use_rr:
         rr = beats["rr"]
-        rr = torch.tensor((rr - rr[train].mean(0)) / rr[train].std(0))
+        rr = torch.tensor((rr - rr[train].mean(0)) / rr[train].std(0), device=DEVICE)
     else:
-        rr = torch.zeros(len(labels), 0)
-    y = torch.tensor(labels)
+        rr = torch.zeros(len(labels), 0, device=DEVICE)
+    y = torch.tensor(labels, device=DEVICE)
 
     counts = np.bincount(labels[train], minlength=len(CLASSES))
-    weights = torch.tensor(len(train) / (len(CLASSES) * counts), dtype=torch.float32)
-    loss_fn = nn.CrossEntropyLoss(weight=weights)
+    weights = (len(train) / (len(CLASSES) * counts)) ** config["weight_power"]
+    loss_fn = nn.CrossEntropyLoss(weight=torch.tensor(weights, dtype=torch.float32, device=DEVICE))
 
-    model = BeatCNN(n_rr=rr.shape[1])
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
-    loader = DataLoader(TensorDataset(waves[train], rr[train], y[train]), batch_size=256, shuffle=True)
+    model = BeatCNN(n_rr=rr.shape[1]).to(DEVICE)
+    optimizer = torch.optim.Adam(model.parameters(), lr=config["lr"])
+    scheduler = None
+    if config["cosine"]:
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=config["epochs"])
+    train_t = torch.tensor(train, device=DEVICE)
 
     best_f1, best_state = -1.0, None
-    for epoch in range(EPOCHS):
+    for epoch in range(config["epochs"]):
         model.train()
-        for wb, rb, yb in loader:
+        order = train_t[torch.randperm(len(train_t), device=DEVICE)]
+        for start in range(0, len(order), BATCH):
+            batch = order[start:start + BATCH]
+            wb, rb, yb = waves[batch], rr[batch], y[batch]
+            if config["augment"]:
+                wb = augment(wb)
             optimizer.zero_grad()
             loss_fn(model(wb, rb), yb).backward()
             optimizer.step()
+        if scheduler:
+            scheduler.step()
         val_f1 = f1_score(labels[val], predict(model, waves[val], rr[val]),
                           labels=LABELS, average="macro", zero_division=0)
-        print(f"    epoch {epoch + 1:2d}  val macro F1 {val_f1:.3f}")
+        if config["verbose"]:
+            print(f"    epoch {epoch + 1:2d}  val macro F1 {val_f1:.3f}")
         if val_f1 > best_f1:
             best_f1, best_state = val_f1, copy.deepcopy(model.state_dict())
 
     model.load_state_dict(best_state)
+    return model, waves, rr, best_f1
+
+
+def run_cnn(beats, train, val, test, use_rr, config=None):
+    model, waves, rr, _ = train_cnn(beats, train, val, use_rr, config)
     return predict(model, waves[test], rr[test])
 
 

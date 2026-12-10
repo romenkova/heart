@@ -88,6 +88,47 @@ Takeaways so far:
 - The plain CNN is worst on unseen S beats (sensitivity 0.05). Adding the RR features raises it to 0.66: S beats are recognised by timing, not by shape.
 - F is basically undetectable on unseen patients by any model.
 
+## Tuning the CNN
+
+Baseline is tag `v0.1.0`. All tuning uses the inter-patient protocol and is judged **only on the validation patients (118, 124, 223)**. DS2 is evaluated once, at the end, with the chosen config. Every config runs with 3 seeds (0, 1, 2), and results are reported as mean ± std, because one run is too noisy to compare.
+
+Caveat: the validation patients have only 19 F beats, so the F part of macro F1 is noisy.
+
+What was done:
+
+1. **Made CNN training configurable** (`train_cnn` in `ecg/run.py`). The defaults are the v0.1.0 settings. Options:
+   - `epochs`, `lr`
+   - `cosine`: cosine LR schedule
+   - `weight_power`: class-weight strength. 1 = balanced, 0.5 = square root, 0 = none.
+   - `beat_norm`: each beat scaled to unit std, so amplitude differences between patients disappear
+   - `augment`: random ±20% amplitude, baseline offset, noise, and a ±5-sample shift
+2. **Moved CNN training to the GPU** (Apple MPS, falls back to CUDA or CPU). A benchmark of 100 training batches gave 4.3 ms/batch on MPS vs 80 ms on CPU (the CPU was also busy with another job at the time). The DataLoader is replaced with plain index batching on the device. Because of this, runs aren't bit-identical to v0.1.0, so the baseline is re-run under the same conditions.
+3. **Tuning script** (`ecg/tune.py`): `uv run python -m ecg.tune <stage>` runs every config × seed for CNN and CNN+RR and writes `results/tuning_<stage>.csv`.
+4. **Stage 1, one change at a time** against the baseline: long+cosine (40 epochs), sqrt weights, beat norm, augment.
+
+### Stage 1 results
+
+Validation patients, mean over 3 seeds. Macro F1 is over N/S/V/F; Se = sensitivity. Raw rows are in `results/tuning_1.csv`.
+
+| model | config | macro F1 | ± std | Se N | Se S | Se V | Se F |
+|---|---|---|---|---|---|---|---|
+| CNN | baseline | 0.436 | 0.031 | 0.941 | 0.140 | 0.540 | 0.053 |
+| CNN | long+cosine | **0.444** | 0.011 | 0.958 | 0.177 | 0.485 | 0.053 |
+| CNN | beat norm | 0.417 | 0.013 | 0.920 | 0.005 | 0.608 | 0.193 |
+| CNN | augment | 0.421 | 0.060 | 0.993 | 0.002 | 0.528 | 0.088 |
+| CNN | sqrt weights | 0.393 | 0.012 | 0.964 | 0.040 | 0.441 | 0.088 |
+| CNN+RR | baseline | 0.546 | 0.029 | 0.994 | 0.227 | 0.660 | 0.193 |
+| CNN+RR | long+cosine | **0.562** | 0.033 | 0.996 | 0.343 | 0.587 | 0.105 |
+| CNN+RR | augment | 0.522 | 0.024 | 0.942 | 0.183 | 0.701 | 0.421 |
+| CNN+RR | beat norm | 0.476 | 0.018 | 0.932 | 0.152 | 0.603 | 0.228 |
+| CNN+RR | sqrt weights | 0.477 | 0.018 | 0.998 | 0.105 | 0.557 | 0.070 |
+
+Takeaways:
+- None of the training tweaks fixes the CNN. Long+cosine is best for both models, but it gains less than one std over the baseline, so it may be noise.
+- Softer class weights and beat normalisation make things worse. Rare classes need the strong weights, and amplitude carries real information (V beats are big).
+- Plain CNN S sensitivity stays near zero in every config. The cause is structural: the CNN sees one beat (650 ms) and cannot see whether it came early. Adding RR is still the single biggest gain.
+- Three validation patients are a small, noisy yardstick (only 19 F beats). Different configs win on different classes.
+
 ## Known gaps / next steps
 
 - Single seed, no confidence intervals. Run 3–5 seeds and report mean ± std.

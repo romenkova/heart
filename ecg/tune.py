@@ -6,6 +6,7 @@ Stage 1 scores on the 3 validation patients with early stopping.
 Stage 2 uses patient-wise k-fold CV over DS1 and fixed-length training.
 Stage 3 puts kNN and SVM through the same CV, over a small grid.
 Stage 4 (CNN+RR only) scales down the F class weight, against false alarms on normal beats.
+Stage 5 (CNN+RR only) subtracts each patient's median beat, against the same false alarms.
 """
 import sys
 import time
@@ -49,8 +50,14 @@ STAGES = {
         "F weight x0.1": {**LONG, "f_weight_scale": 0.1},
         "F weight x0.03": {**LONG, "f_weight_scale": 0.03},
     },
+    # Patient adaptation without labels; baseline rerun also checks the channel refactor changed nothing.
+    "5": {
+        "baseline": LONG,
+        "template subtract": {**LONG, "template": "subtract"},
+        "template both": {**LONG, "template": "both"},
+    },
 }
-STAGE_MODELS = {"4": [("CNN+RR", True)]}
+STAGE_MODELS = {"4": [("CNN+RR", True)], "5": [("CNN+RR", True)]}
 
 
 def knn(k):

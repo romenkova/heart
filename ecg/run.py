@@ -89,17 +89,28 @@ CNN_DEFAULTS = {
     "verbose": True,
     "input": "waves",  # "waves" = one beat, "context" = ±1 s around it
     "pool_bins": 1,
+    # "none" = the beat; "subtract" = beat minus the patient's median beat; "both" = the two as channels
+    "template": "none",
 }
 
 
 def augment(waves):
     """Random amplitude scale, baseline offset, noise and a small time shift, per batch."""
     n = len(waves)
-    scale = 1 + 0.2 * (2 * torch.rand(n, 1, device=waves.device) - 1)
-    offset = 0.1 * torch.randn(n, 1, device=waves.device)
+    scale = 1 + 0.2 * (2 * torch.rand(n, 1, 1, device=waves.device) - 1)
+    offset = 0.1 * torch.randn(n, 1, 1, device=waves.device)
     noise = 0.03 * torch.randn_like(waves)
     shift = int(torch.randint(-5, 6, (1,)))
-    return torch.roll(waves, shift, dims=1) * scale + offset + noise
+    return torch.roll(waves, shift, dims=2) * scale + offset + noise
+
+
+def subtract_patient_template(waves, records):
+    """Each beat minus the median beat of its own record. Uses no labels, so it's fine on test patients."""
+    out = np.empty_like(waves)
+    for record in np.unique(records):
+        mine = records == record
+        out[mine] = waves[mine] - np.median(waves[mine], axis=0)
+    return out
 
 
 def train_cnn(beats, train, val, use_rr, config=None):
@@ -111,12 +122,18 @@ def train_cnn(beats, train, val, use_rr, config=None):
     torch.manual_seed(config["seed"])
     labels = beats["labels"]
 
-    waves = beats[config["input"]] - beats[config["input"]].mean(1, keepdims=True)
+    centred = beats[config["input"]] - beats[config["input"]].mean(1, keepdims=True)
+    channels = []
+    if config["template"] != "subtract":
+        channels.append(centred)
+    if config["template"] != "none":
+        channels.append(subtract_patient_template(centred, beats["records"]))
+    waves = np.stack(channels, axis=1)
     if config["beat_norm"]:
-        waves = waves / (waves.std(1, keepdims=True) + 1e-6)
+        waves = waves / (waves.std(2, keepdims=True) + 1e-6)
     else:
-        waves = waves / waves[train].std()
-    waves = torch.tensor(waves, device=DEVICE)
+        waves = waves / waves[train].std(axis=(0, 2), keepdims=True)
+    waves = torch.tensor(waves, dtype=torch.float32, device=DEVICE)
     if use_rr:
         rr = beats["rr"]
         rr = torch.tensor((rr - rr[train].mean(0)) / rr[train].std(0), device=DEVICE)
@@ -129,7 +146,7 @@ def train_cnn(beats, train, val, use_rr, config=None):
     weights[CLASSES.index("F")] *= config["f_weight_scale"]
     loss_fn = nn.CrossEntropyLoss(weight=torch.tensor(weights, dtype=torch.float32, device=DEVICE))
 
-    model = BeatCNN(n_rr=rr.shape[1], pool_bins=config["pool_bins"]).to(DEVICE)
+    model = BeatCNN(n_rr=rr.shape[1], pool_bins=config["pool_bins"], in_channels=len(channels)).to(DEVICE)
     optimizer = torch.optim.Adam(model.parameters(), lr=config["lr"])
     scheduler = None
     if config["cosine"]:

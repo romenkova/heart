@@ -230,6 +230,21 @@ Takeaways:
 - **F is unsolved by every model** (F1 ≤ 0.05). DS1 has 414 F beats and 372 of them belong to patient 208, so no model sees enough variety of F to generalise.
 - CNN+RR's S F1 varies a lot between seeds (± 0.12), so a single-seed S number shouldn't be quoted for it.
 
+### Did tuning make it better? v0.1.0 vs final
+
+DS2 macro F1:
+
+| Model | v0.1.0 (seed 0, untuned) | Final (tuned) | Change |
+|---|---|---|---|
+| CNN+RR (best) | 0.519 | 0.521 ± 0.022 | none |
+| Plain CNN | 0.361 | 0.461 ± 0.026 | **+0.10**, from the context window |
+| kNN | 0.456 (k=5) | 0.414 (k=1) | −0.04 |
+| SVM | 0.427 (C=1) | 0.402 (C=0.03) | −0.03 |
+
+- **Accuracy:** only the plain CNN really improved. The best model, CNN+RR, ended where it started, and the tuned kNN and SVM got worse because the CV-picked settings didn't carry over to DS2.
+- **What improved is how much the numbers can be trusted:** 3 seeds with mean ± std instead of one run, patient-wise CV instead of 3 validation patients, selection rules committed before DS2, and negative results reported as they are.
+- v0.1.0's CNN+RR 0.519 was a single seed. CNN+RR moves about ±0.02 between seeds, so that number was partly luck. The final 0.521 ± 0.022 is the one to quote.
+
 ## Follow-up after the final test: false alarms
 
 This section comes *after* the DS2 test above. Those numbers stay the official result, and anything here is a labelled follow-up.
@@ -263,6 +278,15 @@ Takeaways:
 - **The hypothesis was mostly wrong.** Scaling the F weight down 10× cuts the CV false-alarm rate only from 24% to 21%. The model stops calling F, and part of those beats get called V instead (Se V goes up).
 - **The rule picks × 1, the final model unchanged**, so there's no new DS2 run: it would repeat the official result.
 - The false alarms on normal beats aren't caused by the F weight alone. More likely, some DS2 patients' normal beats look unlike anything labelled N in DS1, as with patient 214's bundle branch block. That's a patient-shift problem and stays an open limitation.
+
+### Stage 5: subtract each patient's typical beat
+
+The false alarms look like patient shift: some DS2 patients' normal beats (patient 214's bundle branch block) don't resemble any N in DS1. So the CNN gets each beat **minus the median beat of that patient's recording**, which shows how this beat differs from the patient's usual beat. Like the RR normalisation, this uses only the patient's own unlabelled recording.
+
+- `template` option in `train_cnn` (`ecg/run.py`): `"subtract"` gives the CNN only the difference; `"both"` gives the raw beat and the difference as 2 input channels (`BeatCNN(in_channels=...)`).
+- `python -m ecg.tune 5`: CNN+RR, 1 beat, 40 epochs, cosine, the same 4-fold patient-wise CV, 3 seeds. Configs: baseline, template subtract, template both.
+- The baseline is rerun on purpose. It should reproduce stage 4's "F weight × 1" exactly, which checks that the 2-channel code change didn't alter the old model.
+- **Rule, fixed before running:** the best CV macro F1 among configs with CV S sensitivity ≥ 0.15. If a template config wins, it gets one DS2 run, reported next to the official result, not instead of it. Se N, the false-alarm side, is reported for every config.
 
 ## Known gaps / next steps
 

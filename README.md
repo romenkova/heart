@@ -248,6 +248,22 @@ Hypothesis: DS1 has only 414 F beats, 372 of them from patient 208, and balanced
 
 The selection rule is the same as before, fixed before running: the best CV macro F1 among scales with CV S sensitivity ≥ 0.15. The pick then gets one DS2 run, reported next to the official result, not instead of it.
 
+### Stage 4 results
+
+CV on DS1, CNN+RR, mean over 3 seeds. Se N = share of normal beats left alone, so 1 − Se N is the false-alarm rate.
+
+| F weight | Macro F1 | Se N | Se S | Se V | Se F |
+|---|---|---|---|---|---|
+| × 1 (final model) | **0.383 ± 0.009** | 0.761 | 0.192 | 0.835 | 0.216 |
+| × 0.3 | 0.382 ± 0.009 | 0.776 | 0.192 | 0.853 | 0.134 |
+| × 0.1 | 0.382 ± 0.011 | 0.788 | 0.204 | 0.876 | 0.074 |
+| × 0.03 | 0.368 ± 0.006 | 0.785 | 0.201 | 0.890 | 0.010 |
+
+Takeaways:
+- **The hypothesis was mostly wrong.** Scaling the F weight down 10× cuts the CV false-alarm rate only from 24% to 21%. The model stops calling F, and part of those beats get called V instead (Se V goes up).
+- **The rule picks × 1, the final model unchanged**, so there's no new DS2 run: it would repeat the official result.
+- The false alarms on normal beats aren't caused by the F weight alone. More likely, some DS2 patients' normal beats look unlike anything labelled N in DS1, as with patient 214's bundle branch block. That's a patient-shift problem and stays an open limitation.
+
 ## Known gaps / next steps
 
 - Single seed, no confidence intervals. Run 3–5 seeds and report mean ± std.

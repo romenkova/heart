@@ -210,6 +210,25 @@ The S floor is there because macro F1 alone rewards giving up on S: it would pic
 
 `python -m ecg.final` trains each pick on all of DS1 (CNNs: 40 epochs, cosine LR, 3 seeds, last model) and tests once on DS2. It writes `results/final_metrics.csv` and `results/final_predictions.csv`.
 
+## Final results on unseen patients (DS2)
+
+Run once with the picks above, trained on all of DS1. CNN rows are the mean ± std over 3 seeds.
+
+| Model | Macro F1 | F1 N | F1 S | F1 V | F1 F | Se S | Se V | Se F |
+|---|---|---|---|---|---|---|---|---|
+| kNN k=1 | 0.414 | 0.852 | 0.096 | 0.661 | 0.047 | 0.184 | 0.888 | 0.209 |
+| SVM C=0.03 | 0.402 | 0.848 | 0.253 | 0.505 | 0.003 | 0.244 | 0.940 | 0.021 |
+| CNN, context window | 0.461 ± 0.026 | 0.922 | 0.149 | 0.760 | 0.014 | 0.156 | 0.948 | 0.050 |
+| CNN+RR, 1 beat | **0.521 ± 0.022** | 0.883 | **0.471** | 0.698 | 0.032 | **0.652** | 0.918 | 0.236 |
+
+Takeaways:
+- **CNN+RR is the best model on unseen patients**, clearly ahead of both hand-crafted models (+0.11 macro F1, about 5× the seed std). The gap comes mostly from S: it catches 65% of S beats, against 18–24% for kNN and SVM.
+- **CV on DS1 didn't predict this ranking.** In CV all four models scored 0.37–0.40. DS1 and DS2 are different patient groups, and DS2 has about twice as many S beats, so CV with 22 patients is still a rough guide.
+- **Context helped the plain CNN on DS2 too:** 0.461 against 0.361 for the 1-beat CNN in v0.1.0. That supports stage 2's finding that the CNN learns some timing when it can see the neighbouring beats.
+- **The tuned kNN and SVM did worse on DS2 than their v0.1.0 defaults** (kNN k=5: 0.456, SVM C=1: 0.427). The CV-picked configs didn't transfer. This is reported as is: changing the picks now would mean tuning on DS2.
+- **F is unsolved by every model** (F1 ≤ 0.05). DS1 has 414 F beats and 372 of them belong to patient 208, so no model sees enough variety of F to generalise.
+- CNN+RR's S F1 varies a lot between seeds (± 0.12), so a single-seed S number shouldn't be quoted for it.
+
 ## Known gaps / next steps
 
 - Single seed, no confidence intervals. Run 3–5 seeds and report mean ± std.

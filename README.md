@@ -1,4 +1,6 @@
-# Heartbeat classification for unseen patients — prototype
+# Heartbeat classification for unseen patients
+
+Interactive demo game available here: [heart.shpsm.dev](https://heart.shpsm.dev/)
 
 MIT-BIH Arrhythmia DB, MLII lead, AAMI classes N / S / V / F, de Chazal inter-patient split.
 

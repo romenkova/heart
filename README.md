@@ -1,7 +1,7 @@
 # Heartbeat classification for unseen patients
 
-• Kaggle notebook: [https://www.kaggle.com/code/margaritaromenkova/group3-margarita-dmitrii](https://www.kaggle.com/code/margaritaromenkova/group3-margarita-dmitrii)
-• Interactive game based on the research: [https://heart.shpsm.dev](https://heart.shpsm.dev/)
+- Kaggle notebook: [https://www.kaggle.com/code/margaritaromenkova/group3-margarita-dmitrii](https://www.kaggle.com/code/margaritaromenkova/group3-margarita-dmitrii)
+- Interactive game based on the research: [https://heart.shpsm.dev](https://heart.shpsm.dev/)
 
 MIT-BIH Arrhythmia DB, MLII lead, AAMI classes N / S / V / F, de Chazal inter-patient split.
 
